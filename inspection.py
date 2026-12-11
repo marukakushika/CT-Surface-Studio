@@ -1,6 +1,7 @@
 import numpy as np
 from PySide6 import QtWidgets as Q, QtGui as G
 from pyvistaqt import QtInteractor
+from view_keys import install_views
 from core import mask, mesh
 
 def inspect_surface(main, condition):
@@ -10,6 +11,7 @@ def inspect_surface(main, condition):
     dlg.resize(1100,800)
     layout=Q.QVBoxLayout(dlg)
     view=QtInteractor(dlg)
+    install_views(view)
     layout.addWidget(view.interactor,1)
     status=Q.QLabel('右クリックで表面の濃度取得。切断面は観察専用。')
     layout.addWidget(status)
