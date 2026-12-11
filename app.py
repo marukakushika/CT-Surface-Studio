@@ -30,8 +30,8 @@ class Condition(Q.QDockWidget):
         if i>=0: self.d['points'].pop(i); self.fit()
 class Main(Q.QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CT Surface Studio 0.7'); self.resize(1300,850); self.conditions=[]; self.a=None; self.b=None; self.result=None; self.dirty=True; self.view=QtInteractor(self); install_views(self.view); self.setCentralWidget(self.view.interactor)
-        self.fill_cavities=True; self.setAcceptDrops(True); self.groups=None; self.files=None; self.order='XYZ'; self.flips=[False]*3; self.reverse=False
+        super().__init__(); self.setWindowTitle('CT Surface Studio 0.8'); self.resize(1300,850); self.conditions=[]; self.a=None; self.b=None; self.result=None; self.dirty=True; self.view=QtInteractor(self); install_views(self.view); self.setCentralWidget(self.view.interactor)
+        self.export_k=1; self.fill_cavities=True; self.setAcceptDrops(True); self.groups=None; self.files=None; self.order='XYZ'; self.flips=[False]*3; self.reverse=False
         bar=self.addToolBar('操作')
         for label,fn in [('RAW / TIFFを開く',self.load),('フォルダを開く',self.folder),('撮影順変更',self.reorder_groups),('軸・読み込みプレビュー',self.orientation),('条件追加',self.add),('統合更新',self.refresh),('内部空洞の設定',self.cavity_setting),('STL出力',self.export),('間引き保存',self.save_reduced),('作業保存',self.save),('作業再開',self.restore)]: action=bar.addAction(label,fn); action.setShortcut(G.QKeySequence({"RAW / TIFFを開く":"Ctrl+O","フォルダを開く":"Ctrl+Shift+O","撮影順変更":"Ctrl+G","軸・読み込みプレビュー":"Ctrl+Shift+A","条件追加":"Ctrl+N","統合更新":"Ctrl+R","内部空洞の設定":"Ctrl+Shift+H","STL出力":"Ctrl+E","間引き保存":"Ctrl+Shift+E","作業保存":"Ctrl+S","作業再開":"Ctrl+Shift+S"}.get(label,''))); action.setToolTip(label+' ('+action.shortcut().toString(G.QKeySequence.SequenceFormat.NativeText)+')')
     def error(self,e): Q.QMessageBox.critical(self,'エラー',str(e))
@@ -109,7 +109,7 @@ class Main(Q.QMainWindow):
                 if not ok:return
             st,ok=Q.QInputDialog.getText(self,'実寸','X,Y,Z ボクセル寸法 (mm) ※必ず確認',text=','.join(map(str,candidate.get('spacing_xyz_mm',[0.1]*3))))
             if not ok:return
-            k,ok=Q.QInputDialog.getInt(self,'処理解像度','各軸の間引き係数',2,1,16)
+            k,ok=Q.QInputDialog.getInt(self,'プレビュー解像度','各軸の間引き係数（STL出力とは独立）',2,1,16)
             if not ok:return
             self.setup(p,shape,dtype,tuple(map(float,st.split(',')))[::-1],k,files);self.groups=candidate.get('groups');self.orientation()
         except Exception as e:self.error(e)
@@ -188,10 +188,29 @@ class Main(Q.QMainWindow):
         except Exception as e:self.error(e)
         finally:Q.QApplication.restoreOverrideCursor()
     def export(self):
-        if self.dirty:self.refresh()
-        if self.result is None or self.dirty:return
+        if self.a is None:return
+        enabled=[c.d.copy() for c in self.conditions if c.d['enabled']]
+        if not enabled:self.error('統合対象の抽出条件がありません');return
+        if any(d['lo']>d['hi'] for d in enabled):self.error('濃度上下限が逆です');return
+        k,ok=Q.QInputDialog.getInt(self,'STL出力解像度','各軸の間引き係数（1 = 元の解像度）',self.export_k,1,16)
+        if not ok:return
+        volume=self.a[::k,::k,::k]
+        count=int(np.prod(volume.shape,dtype=np.int64))
+        if Q.QMessageBox.question(self,'出力確認',f'出力XYZ: {volume.shape[::-1]}\nボクセル寸法(mm): {tuple((np.array(self.spacing)*k)[::-1])}\nボクセル数: {count:,}\n高解像度では多量のRAMと処理時間が必要です。続行しますか？')!=Q.QMessageBox.StandardButton.Yes:return
         p,_=Q.QFileDialog.getSaveFileName(self,'STL保存','','STL (*.stl)')
-        if p:self.result.save(str(Path(p).with_suffix('.stl')))
+        if not p:return
+        self.export_k=k
+        try:
+            Q.QApplication.setOverrideCursor(C.Qt.CursorShape.WaitCursor)
+            union=np.zeros(volume.shape,bool)
+            for d in enabled:
+                union|=mask(volume,d['lo'],d['hi'])
+            obj=mesh(union,np.array(self.spacing)*k,self.fill_cavities)
+            if obj is None:raise ValueError('指定条件で出力できる表面がありません')
+            obj.save(str(Path(p).with_suffix('.stl')))
+            self.statusBar().showMessage(f'STL保存完了（出力間引き {k} / プレビュー {self.k}）')
+        except Exception as e:self.error(e)
+        finally:Q.QApplication.restoreOverrideCursor()
     def save_reduced(self):
         if self.a is None:return
         k,ok=Q.QInputDialog.getInt(self,'間引き','各軸係数',2,1,16)
@@ -212,12 +231,12 @@ class Main(Q.QMainWindow):
     def save(self):
         if self.a is None:return
         p,_=Q.QFileDialog.getSaveFileName(self,'作業保存','','JSON (*.json)')
-        if p:Path(p).write_text(json.dumps(dict(path=self.p,shape=self.shape,dtype=self.dtype,spacing=self.source_spacing,k=self.k,files=self.files,groups=self.groups,order=self.order,flips=self.flips,reverse=self.reverse,conditions=[c.d for c in self.conditions],fill_cavities=self.fill_cavities,layout=bytes(self.saveState().toBase64()).decode()),indent=2))
+        if p:Path(p).write_text(json.dumps(dict(path=self.p,shape=self.shape,dtype=self.dtype,spacing=self.source_spacing,k=self.k,files=self.files,groups=self.groups,order=self.order,flips=self.flips,reverse=self.reverse,conditions=[c.d for c in self.conditions],fill_cavities=self.fill_cavities,export_k=self.export_k,layout=bytes(self.saveState().toBase64()).decode()),indent=2))
     def restore(self):
         p,_=Q.QFileDialog.getOpenFileName(self,'作業再開','','JSON (*.json)')
         if not p:return
         try:
-            d=json.loads(Path(p).read_text());self.setup(d['path'],d['shape'],d['dtype'],d['spacing'],d['k'],d.get('files'),d.get('order','XYZ'),d.get('flips'),d.get('reverse',False));c=self.conditions.pop();self.removeDockWidget(c);c.deleteLater();self.groups=d.get('groups');self.fill_cavities=d.get('fill_cavities',True)
+            d=json.loads(Path(p).read_text());self.setup(d['path'],d['shape'],d['dtype'],d['spacing'],d['k'],d.get('files'),d.get('order','XYZ'),d.get('flips'),d.get('reverse',False));c=self.conditions.pop();self.removeDockWidget(c);c.deleteLater();self.groups=d.get('groups');self.fill_cavities=d.get('fill_cavities',True);self.export_k=max(1,min(16,int(d.get('export_k',1))))
             for c in d['conditions']:self.add(c)
             self.restoreState(C.QByteArray.fromBase64(d['layout'].encode()));self.refresh()
         except Exception as e:self.error(e)
