@@ -1,7 +1,7 @@
 import sys,json,traceback,itertools
 from pathlib import Path
 import numpy as np
-from PySide6 import QtWidgets as Q, QtCore as C
+from PySide6 import QtWidgets as Q, QtCore as C, QtGui as G
 from pyvistaqt import QtInteractor
 from core import open_volume,reduce,mask,mesh
 import tifffile
@@ -15,7 +15,7 @@ class Condition(Q.QDockWidget):
         for s,key in [(self.lo,'lo'),(self.hi,'hi')]: s.setRange(-1e15,1e15); s.setDecimals(5); s.setValue(self.d[key]); l.addWidget(Q.QLabel('濃度下限' if key=='lo' else '濃度上限')); l.addWidget(s); s.valueChanged.connect(self.changed)
         self.enabled=Q.QCheckBox('統合に含める'); self.enabled.setChecked(self.d['enabled']); l.addWidget(self.enabled); self.enabled.toggled.connect(self.changed)
         self.points=Q.QListWidget(); l.addWidget(self.points); self.showpoints()
-        for label,fn in [('断面から点を取得',lambda:main.sample(self)),('内部観察・3D点取得',lambda:main.inspect(self)),('選択点を削除',self.delete),('個別・統合プレビュー更新',main.refresh)]: b=Q.QPushButton(label); b.clicked.connect(fn); l.addWidget(b)
+        for label,fn in [('断面から点を取得',lambda:main.sample(self)),('内部観察・3D点取得',lambda:main.inspect(self)),('選択点を削除',self.delete),('個別・統合プレビュー更新',main.refresh)]: b=Q.QPushButton(label); b.clicked.connect(fn); b.setShortcut(G.QKeySequence({"断面から点を取得":"Alt+S","内部観察・3D点取得":"Alt+I","選択点を削除":"Alt+D","個別・統合プレビュー更新":"Alt+R"}.get(label,''))); l.addWidget(b)
     def changed(self,*args): self.d.update(lo=self.lo.value(),hi=self.hi.value(),enabled=self.enabled.isChecked()); self.main.dirty=True
     def showpoints(self):
         self.points.clear()
@@ -29,10 +29,10 @@ class Condition(Q.QDockWidget):
         if i>=0: self.d['points'].pop(i); self.fit()
 class Main(Q.QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CT Surface Studio 0.4'); self.resize(1300,850); self.conditions=[]; self.a=None; self.b=None; self.result=None; self.dirty=True; self.view=QtInteractor(self); self.setCentralWidget(self.view.interactor)
+        super().__init__(); self.setWindowTitle('CT Surface Studio 0.5'); self.resize(1300,850); self.conditions=[]; self.a=None; self.b=None; self.result=None; self.dirty=True; self.view=QtInteractor(self); self.setCentralWidget(self.view.interactor)
         self.fill_cavities=True; self.setAcceptDrops(True); self.groups=None; self.files=None; self.order='XYZ'; self.flips=[False]*3; self.reverse=False
         bar=self.addToolBar('操作')
-        for label,fn in [('RAW / TIFFを開く',self.load),('フォルダを開く',self.folder),('撮影順変更',self.reorder_groups),('軸・読み込みプレビュー',self.orientation),('条件追加',self.add),('統合更新',self.refresh),('内部空洞の設定',self.cavity_setting),('STL出力',self.export),('間引き保存',self.save_reduced),('作業保存',self.save),('作業再開',self.restore)]: bar.addAction(label,fn)
+        for label,fn in [('RAW / TIFFを開く',self.load),('フォルダを開く',self.folder),('撮影順変更',self.reorder_groups),('軸・読み込みプレビュー',self.orientation),('条件追加',self.add),('統合更新',self.refresh),('内部空洞の設定',self.cavity_setting),('STL出力',self.export),('間引き保存',self.save_reduced),('作業保存',self.save),('作業再開',self.restore)]: bar.addAction(label,fn).setShortcut(G.QKeySequence({"RAW / TIFFを開く":"Ctrl+O","フォルダを開く":"Ctrl+Shift+O","撮影順変更":"Ctrl+G","軸・読み込みプレビュー":"Ctrl+Shift+A","条件追加":"Ctrl+N","統合更新":"Ctrl+R","内部空洞の設定":"Ctrl+Shift+H","STL出力":"Ctrl+E","間引き保存":"Ctrl+Shift+E","作業保存":"Ctrl+S","作業再開":"Ctrl+Shift+S"}.get(label,'')))
     def error(self,e): Q.QMessageBox.critical(self,'エラー',str(e))
     def dragEnterEvent(self,e):
         if e.mimeData().hasUrls() and len(e.mimeData().urls())==1 and Path(e.mimeData().urls()[0].toLocalFile()).is_dir():e.acceptProposedAction()
@@ -80,7 +80,7 @@ class Main(Q.QMainWindow):
             except Exception as e:self.error(e)
         row=Q.QHBoxLayout();l.addLayout(row)
         for label,fn in [('上へ',lambda:move(-1)),('下へ',lambda:move(1)),('グループ順を反転',reverse_groups),('全グループ内の連番を反転',reverse_inner),('適用・プレビューへ',accept),('キャンセル',dlg.reject)]:
-            b=Q.QPushButton(label);b.clicked.connect(fn);row.addWidget(b)
+            b=Q.QPushButton(label);b.clicked.connect(fn);b.setShortcut(G.QKeySequence({"上へ":"Alt+Up","下へ":"Alt+Down","グループ順を反転":"Alt+G","全グループ内の連番を反転":"Alt+R","適用・プレビューへ":"Alt+A","キャンセル":"Esc"}.get(label,'')));row.addWidget(b)
         draw();return groups if dlg.exec() else None
     def reorder_groups(self):
         if not self.groups:return
@@ -143,7 +143,7 @@ class Main(Q.QMainWindow):
             (w.currentTextChanged if w is order else w.toggled).connect(draw)
         buttons=Q.QHBoxLayout();l.addLayout(buttons)
         for label,fn in [('XYZ断面',draw),('簡易3D生成',surface),('適用',dlg.accept),('キャンセル',dlg.reject)]:
-            b=Q.QPushButton(label);b.clicked.connect(fn);buttons.addWidget(b)
+            b=Q.QPushButton(label);b.clicked.connect(fn);b.setShortcut(G.QKeySequence({"XYZ断面":"Alt+X","簡易3D生成":"Alt+3","適用":"Alt+A","キャンセル":"Esc"}.get(label,'')));buttons.addWidget(b)
         draw();accepted=dlg.exec();view.close()
         if accepted:
             new=(order.currentText(),[w.isChecked() for w in flips],rev.isChecked())
