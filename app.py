@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtWidgets as Q, QtCore as C, QtGui as G
 from pyvistaqt import QtInteractor
+from view_keys import install_views
 from core import open_volume,reduce,mask,mesh
 import tifffile
 from discovery import discover,orient,group_candidates,flatten_groups
@@ -10,7 +11,7 @@ COLORS=['#4c9ee8','#e6ad49','#53bd91','#d779a8','#aa91e8']
 class Condition(Q.QDockWidget):
     def __init__(self,main,d=None):
         super().__init__('抽出条件',main); self.main=main; self.d=d or {'lo':0,'hi':65535,'points':[],'color':COLORS[len(main.conditions)%len(COLORS)],'enabled':True}; w=Q.QWidget(); l=Q.QVBoxLayout(w); self.setWidget(w)
-        self.view=QtInteractor(w); l.addWidget(self.view.interactor,1)
+        self.view=QtInteractor(w); install_views(self.view); l.addWidget(self.view.interactor,1)
         self.lo=Q.QDoubleSpinBox(); self.hi=Q.QDoubleSpinBox()
         for s,key in [(self.lo,'lo'),(self.hi,'hi')]: s.setRange(-1e15,1e15); s.setDecimals(5); s.setValue(self.d[key]); l.addWidget(Q.QLabel('濃度下限' if key=='lo' else '濃度上限')); l.addWidget(s); s.valueChanged.connect(self.changed)
         self.enabled=Q.QCheckBox('統合に含める'); self.enabled.setChecked(self.d['enabled']); l.addWidget(self.enabled); self.enabled.toggled.connect(self.changed)
@@ -29,7 +30,7 @@ class Condition(Q.QDockWidget):
         if i>=0: self.d['points'].pop(i); self.fit()
 class Main(Q.QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CT Surface Studio 0.5'); self.resize(1300,850); self.conditions=[]; self.a=None; self.b=None; self.result=None; self.dirty=True; self.view=QtInteractor(self); self.setCentralWidget(self.view.interactor)
+        super().__init__(); self.setWindowTitle('CT Surface Studio 0.6'); self.resize(1300,850); self.conditions=[]; self.a=None; self.b=None; self.result=None; self.dirty=True; self.view=QtInteractor(self); install_views(self.view); self.setCentralWidget(self.view.interactor)
         self.fill_cavities=True; self.setAcceptDrops(True); self.groups=None; self.files=None; self.order='XYZ'; self.flips=[False]*3; self.reverse=False
         bar=self.addToolBar('操作')
         for label,fn in [('RAW / TIFFを開く',self.load),('フォルダを開く',self.folder),('撮影順変更',self.reorder_groups),('軸・読み込みプレビュー',self.orientation),('条件追加',self.add),('統合更新',self.refresh),('内部空洞の設定',self.cavity_setting),('STL出力',self.export),('間引き保存',self.save_reduced),('作業保存',self.save),('作業再開',self.restore)]: bar.addAction(label,fn).setShortcut(G.QKeySequence({"RAW / TIFFを開く":"Ctrl+O","フォルダを開く":"Ctrl+Shift+O","撮影順変更":"Ctrl+G","軸・読み込みプレビュー":"Ctrl+Shift+A","条件追加":"Ctrl+N","統合更新":"Ctrl+R","内部空洞の設定":"Ctrl+Shift+H","STL出力":"Ctrl+E","間引き保存":"Ctrl+Shift+E","作業保存":"Ctrl+S","作業再開":"Ctrl+Shift+S"}.get(label,'')))
@@ -126,7 +127,7 @@ class Main(Q.QMainWindow):
         order=Q.QComboBox();order.addItems([''.join(x) for x in itertools.permutations('XYZ')]);order.setCurrentText(self.order);row.addWidget(Q.QLabel('新XYZに対応する元の軸'));row.addWidget(order)
         flips=[Q.QCheckBox(x+'反転') for x in 'XYZ'];rev=Q.QCheckBox('元Z連番を逆順');rev.setChecked(self.reverse)
         for w,v in zip(flips,self.flips):w.setChecked(v);row.addWidget(w)
-        row.addWidget(rev);info=Q.QLabel();l.addWidget(info);view=QtInteractor(dlg);l.addWidget(view.interactor,1)
+        row.addWidget(rev);info=Q.QLabel();l.addWidget(info);view=QtInteractor(dlg);install_views(view);l.addWidget(view.interactor,1)
         def draw(*args):
             a,sp=orient(self.source,self.source_spacing,order.currentText(),[w.isChecked() for w in flips],rev.isChecked());k=max(1,int(np.ceil(max(a.shape)/128)));b=np.asarray(a[::k,::k,::k]);finite=b[np.isfinite(b)];view.clear()
             info.setText(f'XYZ {a.shape[::-1]} / voxel mm {sp[::-1]} / 簡易表示 1/{k}')
