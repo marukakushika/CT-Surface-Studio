@@ -1,5 +1,5 @@
 import numpy as np
-from PySide6 import QtWidgets as Q
+from PySide6 import QtWidgets as Q, QtGui as G
 from pyvistaqt import QtInteractor
 from core import mask, mesh
 
@@ -23,7 +23,7 @@ def inspect_surface(main, condition):
     shown=original.copy()
     actor=view.add_mesh(shown,color=condition.d['color'],name='surface')
     view.add_axes();view.reset_camera()
-    enabled=Q.QCheckBox('クリッピング有効');enabled.setChecked(True);row.addWidget(enabled)
+    enabled=Q.QCheckBox('クリッピング有効');enabled.setChecked(True);enabled.setShortcut(G.QKeySequence('Alt+C'));row.addWidget(enabled)
     selector=Q.QComboBox();row.addWidget(selector)
     def redraw(*args):
         obj=original
@@ -66,7 +66,7 @@ def inspect_surface(main, condition):
         condition.d['points'].append([*(q[::-1]*main.k).tolist(),value])
         condition.fit();status.setText('取得濃度: '+str(value))
     for label,fn in [('切断面追加',add_plane),('選択面を反転',invert),('全解除',reset)]:
-        button=Q.QPushButton(label);button.clicked.connect(fn);row.addWidget(button)
+        button=Q.QPushButton(label);button.clicked.connect(fn);button.setShortcut(G.QKeySequence({'切断面追加':'Alt+P','選択面を反転':'Alt+I','全解除':'Alt+X'}[label]));row.addWidget(button)
     enabled.toggled.connect(redraw)
     view.enable_surface_point_picking(callback=pick,show_point=False,show_message=False,pickable_window=False)
     dlg.exec();view.close()
