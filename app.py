@@ -15,7 +15,7 @@ class Condition(Q.QDockWidget):
         for s,key in [(self.lo,'lo'),(self.hi,'hi')]: s.setRange(-1e15,1e15); s.setDecimals(5); s.setValue(self.d[key]); l.addWidget(Q.QLabel('濃度下限' if key=='lo' else '濃度上限')); l.addWidget(s); s.valueChanged.connect(self.changed)
         self.enabled=Q.QCheckBox('統合に含める'); self.enabled.setChecked(self.d['enabled']); l.addWidget(self.enabled); self.enabled.toggled.connect(self.changed)
         self.points=Q.QListWidget(); l.addWidget(self.points); self.showpoints()
-        for label,fn in [('断面から点を取得',lambda:main.sample(self)),('選択点を削除',self.delete),('個別・統合プレビュー更新',main.refresh)]: b=Q.QPushButton(label); b.clicked.connect(fn); l.addWidget(b)
+        for label,fn in [('断面から点を取得',lambda:main.sample(self)),('内部観察・3D点取得',lambda:main.inspect(self)),('選択点を削除',self.delete),('個別・統合プレビュー更新',main.refresh)]: b=Q.QPushButton(label); b.clicked.connect(fn); l.addWidget(b)
     def changed(self,*args): self.d.update(lo=self.lo.value(),hi=self.hi.value(),enabled=self.enabled.isChecked()); self.main.dirty=True
     def showpoints(self):
         self.points.clear()
@@ -29,10 +29,10 @@ class Condition(Q.QDockWidget):
         if i>=0: self.d['points'].pop(i); self.fit()
 class Main(Q.QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('CT Surface Studio 0.3'); self.resize(1300,850); self.conditions=[]; self.a=None; self.b=None; self.result=None; self.dirty=True; self.view=QtInteractor(self); self.setCentralWidget(self.view.interactor)
-        self.setAcceptDrops(True); self.groups=None; self.files=None; self.order='XYZ'; self.flips=[False]*3; self.reverse=False
+        super().__init__(); self.setWindowTitle('CT Surface Studio 0.4'); self.resize(1300,850); self.conditions=[]; self.a=None; self.b=None; self.result=None; self.dirty=True; self.view=QtInteractor(self); self.setCentralWidget(self.view.interactor)
+        self.fill_cavities=True; self.setAcceptDrops(True); self.groups=None; self.files=None; self.order='XYZ'; self.flips=[False]*3; self.reverse=False
         bar=self.addToolBar('操作')
-        for label,fn in [('RAW / TIFFを開く',self.load),('フォルダを開く',self.folder),('撮影順変更',self.reorder_groups),('軸・読み込みプレビュー',self.orientation),('条件追加',self.add),('統合更新',self.refresh),('STL出力',self.export),('間引き保存',self.save_reduced),('作業保存',self.save),('作業再開',self.restore)]: bar.addAction(label,fn)
+        for label,fn in [('RAW / TIFFを開く',self.load),('フォルダを開く',self.folder),('撮影順変更',self.reorder_groups),('軸・読み込みプレビュー',self.orientation),('条件追加',self.add),('統合更新',self.refresh),('内部空洞の設定',self.cavity_setting),('STL出力',self.export),('間引き保存',self.save_reduced),('作業保存',self.save),('作業再開',self.restore)]: bar.addAction(label,fn)
     def error(self,e): Q.QMessageBox.critical(self,'エラー',str(e))
     def dragEnterEvent(self,e):
         if e.mimeData().hasUrls() and len(e.mimeData().urls())==1 and Path(e.mimeData().urls()[0].toLocalFile()).is_dir():e.acceptProposedAction()
@@ -156,6 +156,10 @@ class Main(Q.QMainWindow):
         if self.a is None:return
         if not isinstance(d,dict):d=None
         c=Condition(self,d); self.conditions.append(c); c.setObjectName('condition'+str(len(self.conditions))); c.setWindowTitle('抽出条件 '+str(len(self.conditions))); self.addDockWidget(C.Qt.DockWidgetArea.RightDockWidgetArea,c); c.setFloating(True); c.resize(480,650); c.show(); self.dirty=True
+    def inspect(self,c):
+        from inspection import inspect_surface
+        try: inspect_surface(self,c)
+        except Exception as e:self.error(e)
     def sample(self,c):
         import pyvista as pv
         dlg=Q.QDialog(self); dlg.setWindowTitle('断面をクリックして濃度取得'); dlg.resize(750,650); l=Q.QVBoxLayout(dlg); view=QtInteractor(dlg); l.addWidget(view.interactor); z=Q.QSlider(C.Qt.Orientation.Horizontal); z.setRange(0,self.b.shape[0]-1); l.addWidget(z); label=Q.QLabel();l.addWidget(label)
@@ -165,6 +169,9 @@ class Main(Q.QMainWindow):
             x,y=map(lambda t:int(round(t)),p[:2]); zz=z.value()
             if 0<=x<self.b.shape[2] and 0<=y<self.b.shape[1]: c.d['points'].append([x*self.k,y*self.k,zz*self.k,float(self.b[zz,y,x])]);c.fit();label.setText(f'濃度 {self.b[zz,y,x]}')
         z.valueChanged.connect(draw);draw();view.enable_point_picking(callback=pick,use_picker=False,show_message=False);dlg.exec();view.close()
+    def cavity_setting(self):
+        self.fill_cavities=Q.QMessageBox.question(self,'内部空洞','閉じた内部空洞を埋めますか？')==Q.QMessageBox.StandardButton.Yes
+        self.dirty=True
     def refresh(self):
         if self.b is None:return
         try:
@@ -174,7 +181,7 @@ class Main(Q.QMainWindow):
                 m=mask(self.b,c.d['lo'],c.d['hi']); c.view.clear(); obj=mesh(m,sp,False)
                 if obj is not None:c.view.add_mesh(obj,color=c.d['color']);c.view.reset_camera()
                 if c.d['enabled']:union|=m
-            self.result=mesh(union,sp);self.view.clear()
+            self.result=mesh(union,sp,self.fill_cavities);self.view.clear()
             if self.result is not None:self.view.add_mesh(self.result,color='lightgray');self.view.reset_camera()
             self.dirty=False
         except Exception as e:self.error(e)
@@ -204,12 +211,12 @@ class Main(Q.QMainWindow):
     def save(self):
         if self.a is None:return
         p,_=Q.QFileDialog.getSaveFileName(self,'作業保存','','JSON (*.json)')
-        if p:Path(p).write_text(json.dumps(dict(path=self.p,shape=self.shape,dtype=self.dtype,spacing=self.source_spacing,k=self.k,files=self.files,groups=self.groups,order=self.order,flips=self.flips,reverse=self.reverse,conditions=[c.d for c in self.conditions],layout=bytes(self.saveState().toBase64()).decode()),indent=2))
+        if p:Path(p).write_text(json.dumps(dict(path=self.p,shape=self.shape,dtype=self.dtype,spacing=self.source_spacing,k=self.k,files=self.files,groups=self.groups,order=self.order,flips=self.flips,reverse=self.reverse,conditions=[c.d for c in self.conditions],fill_cavities=self.fill_cavities,layout=bytes(self.saveState().toBase64()).decode()),indent=2))
     def restore(self):
         p,_=Q.QFileDialog.getOpenFileName(self,'作業再開','','JSON (*.json)')
         if not p:return
         try:
-            d=json.loads(Path(p).read_text());self.setup(d['path'],d['shape'],d['dtype'],d['spacing'],d['k'],d.get('files'),d.get('order','XYZ'),d.get('flips'),d.get('reverse',False));c=self.conditions.pop();self.removeDockWidget(c);c.deleteLater();self.groups=d.get('groups')
+            d=json.loads(Path(p).read_text());self.setup(d['path'],d['shape'],d['dtype'],d['spacing'],d['k'],d.get('files'),d.get('order','XYZ'),d.get('flips'),d.get('reverse',False));c=self.conditions.pop();self.removeDockWidget(c);c.deleteLater();self.groups=d.get('groups');self.fill_cavities=d.get('fill_cavities',True)
             for c in d['conditions']:self.add(c)
             self.restoreState(C.QByteArray.fromBase64(d['layout'].encode()));self.refresh()
         except Exception as e:self.error(e)
