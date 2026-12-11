@@ -1,0 +1,7 @@
+numpy
+scipy
+scikit-image
+tifffile
+PySide6
+pyvista
+pyvistaqt
